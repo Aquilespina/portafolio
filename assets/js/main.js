@@ -1,250 +1,110 @@
-/*
-	Landed by HTML5 UP
-	html5up.net | @ajlkn
-	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
-*/
-
-(function($) {
-
-	var	$window = $(window),
-		$body = $('body');
-
-	// Breakpoints.
-		breakpoints({
-			xlarge:   [ '1281px',  '1680px' ],
-			large:    [ '981px',   '1280px' ],
-			medium:   [ '737px',   '980px'  ],
-			small:    [ '481px',   '736px'  ],
-			xsmall:   [ null,      '480px'  ]
-		});
-
-	// Play initial animations on page load.
-		$window.on('load', function() {
-			window.setTimeout(function() {
-				$body.removeClass('is-preload');
-			}, 100);
-		});
-
-	// Touch mode.
-		if (browser.mobile)
-			$body.addClass('is-touch');
-
-	// Scrolly links.
-		$('.scrolly').scrolly({
-			speed: 2000
-		});
-
-	// Dropdowns.
-		$('#nav > ul').dropotron({
-			alignment: 'right',
-			hideDelay: 350
-		});
-
-	// Nav.
-
-		// Title Bar.
-			$(
-				'<div id="titleBar">' +
-					'<a href="#navPanel" class="toggle"></a>' +
-					'<span class="title">' + $('#logo').html() + '</span>' +
-				'</div>'
-			)
-				.appendTo($body);
-
-		// Panel.
-			$(
-				'<div id="navPanel">' +
-					'<nav>' +
-						$('#nav').navList() +
-					'</nav>' +
-				'</div>'
-			)
-				.appendTo($body)
-				.panel({
-					delay: 500,
-					hideOnClick: true,
-					hideOnSwipe: true,
-					resetScroll: true,
-					resetForms: true,
-					side: 'left',
-					target: $body,
-					visibleClass: 'navPanel-visible'
-				});
-
-	// Parallax.
-	// Disabled on IE (choppy scrolling) and mobile platforms (poor performance).
-		if (browser.name == 'ie'
-		||	browser.mobile) {
-
-			$.fn._parallax = function() {
-
-				return $(this);
-
-			};
-
-		}
-		else {
-
-			$.fn._parallax = function() {
-
-				$(this).each(function() {
-
-					var $this = $(this),
-						on, off;
-
-					on = function() {
-
-						$this
-							.css('background-position', 'center 0px');
-
-						$window
-							.on('scroll._parallax', function() {
-
-								var pos = parseInt($window.scrollTop()) - parseInt($this.position().top);
-
-								$this.css('background-position', 'center ' + (pos * -0.15) + 'px');
-
-							});
-
-					};
-
-					off = function() {
-
-						$this
-							.css('background-position', '');
-
-						$window
-							.off('scroll._parallax');
-
-					};
-
-					breakpoints.on('<=medium', off);
-					breakpoints.on('>medium', on);
-
-				});
-
-				return $(this);
-
-			};
-
-			$window
-				.on('load resize', function() {
-					$window.trigger('scroll');
-				});
-
-		}
-
-	// Spotlights.
-		var $spotlights = $('.spotlight');
-
-		$spotlights
-			._parallax()
-			.each(function() {
-
-				var $this = $(this),
-					on, off;
-
-				on = function() {
-
-					var top, bottom, mode;
-
-					// Use main <img>'s src as this spotlight's background.
-						$this.css('background-image', 'url("' + $this.find('.image.main > img').attr('src') + '")');
-
-					// Side-specific scrollex tweaks.
-						if ($this.hasClass('top')) {
-
-							mode = 'top';
-							top = '-20%';
-							bottom = 0;
-
-						}
-						else if ($this.hasClass('bottom')) {
-
-							mode = 'bottom-only';
-							top = 0;
-							bottom = '20%';
-
-						}
-						else {
-
-							mode = 'middle';
-							top = 0;
-							bottom = 0;
-
-						}
-
-					// Add scrollex.
-						$this.scrollex({
-							mode:		mode,
-							top:		top,
-							bottom:		bottom,
-							initialize:	function(t) { $this.addClass('inactive'); },
-							terminate:	function(t) { $this.removeClass('inactive'); },
-							enter:		function(t) { $this.removeClass('inactive'); },
-
-							// Uncomment the line below to "rewind" when this spotlight scrolls out of view.
-
-							//leave:	function(t) { $this.addClass('inactive'); },
-
-						});
-
-				};
-
-				off = function() {
-
-					// Clear spotlight's background.
-						$this.css('background-image', '');
-
-					// Remove scrollex.
-						$this.unscrollex();
-
-				};
-
-				breakpoints.on('<=medium', off);
-				breakpoints.on('>medium', on);
-
-			});
-
-	// Wrappers.
-		var $wrappers = $('.wrapper');
-
-		$wrappers
-			.each(function() {
-
-				var $this = $(this),
-					on, off;
-
-				on = function() {
-
-					$this.scrollex({
-						top:		250,
-						bottom:		0,
-						initialize:	function(t) { $this.addClass('inactive'); },
-						terminate:	function(t) { $this.removeClass('inactive'); },
-						enter:		function(t) { $this.removeClass('inactive'); },
-
-						// Uncomment the line below to "rewind" when this wrapper scrolls out of view.
-
-						//leave:	function(t) { $this.addClass('inactive'); },
-
-					});
-
-				};
-
-				off = function() {
-					$this.unscrollex();
-				};
-
-				breakpoints.on('<=medium', off);
-				breakpoints.on('>medium', on);
-
-			});
-
-	// Banner.
-		var $banner = $('#banner');
-
-		$banner
-			._parallax();
-
-})(jQuery);
+/* ==========================================================================
+   Portafolio · Aquiles Piña Olvera
+   Interacciones mínimas en JS vanilla: menú móvil accesible y filtro de proyectos.
+   Sin dependencias externas.
+   ========================================================================== */
+
+(function () {
+  "use strict";
+
+  // 1. Menú de navegación móvil accesible
+  var navToggle = document.getElementById("nav-toggle");
+  var navMenu = document.getElementById("nav-menu");
+  var mobileQuery = window.matchMedia("(max-width: 760px)");
+
+  function syncNavForViewport() {
+    if (!navToggle || !navMenu) return;
+    if (mobileQuery.matches) {
+      var expanded = navToggle.getAttribute("aria-expanded") === "true";
+      navMenu.hidden = !expanded;
+    } else {
+      navMenu.hidden = false;
+      navToggle.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function setMenuOpen(open, restoreFocus) {
+    if (!navToggle || !navMenu) return;
+    navToggle.setAttribute("aria-expanded", String(open));
+    navToggle.setAttribute(
+      "aria-label",
+      open ? "Cerrar menú de navegación" : "Abrir menú de navegación"
+    );
+    navMenu.hidden = !open;
+    if (!open && restoreFocus) {
+      navToggle.focus();
+    }
+  }
+
+  if (navToggle && navMenu) {
+    syncNavForViewport();
+
+    if (typeof mobileQuery.addEventListener === "function") {
+      mobileQuery.addEventListener("change", syncNavForViewport);
+    }
+
+    navToggle.addEventListener("click", function () {
+      var currentlyOpen = navToggle.getAttribute("aria-expanded") === "true";
+      setMenuOpen(!currentlyOpen, false);
+    });
+
+    navMenu.addEventListener("click", function (event) {
+      if (mobileQuery.matches && event.target.closest("a")) {
+        setMenuOpen(false, false);
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (
+        event.key === "Escape" &&
+        mobileQuery.matches &&
+        navToggle.getAttribute("aria-expanded") === "true"
+      ) {
+        setMenuOpen(false, true);
+      }
+    });
+
+    document.addEventListener("click", function (event) {
+      if (
+        mobileQuery.matches &&
+        navToggle.getAttribute("aria-expanded") === "true" &&
+        !navMenu.contains(event.target) &&
+        !navToggle.contains(event.target)
+      ) {
+        setMenuOpen(false, false);
+      }
+    });
+  }
+
+  // 2. Filtro progresivo en misproyectos.html
+  var filterButtons = document.querySelectorAll("[data-filter]");
+  var projectItems = document.querySelectorAll("[data-category]");
+  var filterStatus = document.getElementById("filter-status");
+
+  if (filterButtons.length > 0 && projectItems.length > 0) {
+    filterButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        var selected = button.getAttribute("data-filter");
+        var visibleCount = 0;
+
+        filterButtons.forEach(function (btn) {
+          btn.setAttribute("aria-pressed", String(btn === button));
+        });
+
+        projectItems.forEach(function (item) {
+          var categories = (item.getAttribute("data-category") || "").split(" ");
+          var match = selected === "todos" || categories.indexOf(selected) !== -1;
+          item.hidden = !match;
+          if (match) visibleCount += 1;
+        });
+
+        if (filterStatus) {
+          filterStatus.textContent =
+            visibleCount === 1
+              ? "Mostrando 1 proyecto."
+              : "Mostrando " + visibleCount + " proyectos.";
+        }
+      });
+    });
+  }
+})();
