@@ -41,6 +41,129 @@
     ]
   }
   </script>
+  <style>
+    .ee-hint {
+      margin-top: 0.45rem;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    #proyecto-prometeo .photo-frame,
+    #proyecto-bubbletron .photo-frame {
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    @keyframes ee-wiggle {
+      0%, 100% { transform: rotate(0deg) scale(1); }
+      25% { transform: rotate(-1.8deg) scale(1.015); }
+      55% { transform: rotate(1.8deg) scale(1.015); }
+      80% { transform: rotate(-0.9deg) scale(1.005); }
+    }
+
+    .ee-wiggling {
+      animation: ee-wiggle 320ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .ee-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      pointer-events: none;
+      overflow: hidden;
+      transition: opacity 240ms ease;
+    }
+
+    .ee-stage.ee-fade-out {
+      opacity: 0;
+    }
+
+    .ee-sprite {
+      position: fixed;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+      user-select: none;
+      max-width: none;
+      will-change: transform;
+    }
+
+    .ee-prometeo {
+      width: clamp(92px, 14vw, 148px);
+      height: auto;
+    }
+
+    .ee-robot {
+      width: clamp(74px, 11vw, 112px);
+      height: auto;
+    }
+
+    .ee-bubble {
+      position: fixed;
+      left: 0;
+      top: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      pointer-events: auto;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      will-change: transform, opacity;
+      transition: opacity 140ms ease;
+    }
+
+    .ee-bubble img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+    }
+
+    .ee-bubble.ee-popped {
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    .ee-counter {
+      position: fixed;
+      right: 1rem;
+      bottom: 1rem;
+      padding: 0.4rem 0.75rem;
+      font-family: var(--font-body);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-on-anchor);
+      background-color: var(--surface-anchor);
+      border: 1px solid var(--border-on-anchor);
+      border-radius: var(--radius-pill);
+      pointer-events: none;
+    }
+
+    .ee-static-sprite {
+      position: fixed;
+      pointer-events: none;
+      user-select: none;
+      height: auto;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+
+    .ee-static-sprite.ee-visible {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ee-wiggling {
+        animation: none;
+        opacity: 0.82;
+        transition: opacity 150ms ease;
+      }
+    }
+  </style>
 </head>
 <body>
   <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
@@ -258,6 +381,7 @@
         <div class="section-intro">
           <div>
             <h2 id="proyectos-heading" class="section-heading">Proyectos construidos</h2>
+            <p class="ee-hint">Psst… algunos proyectos esconden algo si les das 3 clics.</p>
             <p class="section-lead">
               Siete proyectos públicos que muestran cada área anterior en funcionamiento, junto con sus enlaces oficiales y demos activas.
             </p>
@@ -832,5 +956,345 @@
   </footer>
 
   <script src="assets/js/main.js" defer></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var TRIGGER_WINDOW_MS = 2000;
+      var activeEgg = false;
+      var reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      var SPRITES = {
+        prometeoRun: "images/sprite-prometeo-corriendo.gif",
+        prometeoDead: "images/sprite-prometeo-muerto.png",
+        bubbleRobot: "images/sprite-bubbletron-robot.png",
+        bubblePop: "images/sprite-bubbletron-burbuja.png"
+      };
+
+      function preload(urls) {
+        urls.forEach(function (src) {
+          var img = new Image();
+          img.src = src;
+        });
+      }
+
+      function createStage() {
+        var stage = document.createElement("div");
+        stage.className = "ee-stage";
+        stage.setAttribute("aria-hidden", "true");
+        document.body.appendChild(stage);
+        return stage;
+      }
+
+      function triggerWiggle(frame) {
+        frame.classList.remove("ee-wiggling");
+        void frame.offsetWidth;
+        frame.classList.add("ee-wiggling");
+        window.setTimeout(function () {
+          frame.classList.remove("ee-wiggling");
+        }, 340);
+      }
+
+      function runReducedMotionEgg(frame, spriteSrc, widthPx) {
+        activeEgg = true;
+        var stage = createStage();
+        var rect = frame.getBoundingClientRect();
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var w = Math.min(widthPx, Math.round(vw * 0.28));
+
+        var img = document.createElement("img");
+        img.src = spriteSrc;
+        img.alt = "";
+        img.className = "ee-static-sprite";
+        img.setAttribute("aria-hidden", "true");
+        img.style.width = w + "px";
+
+        var left = rect.right + 12;
+        if (left + w > vw - 12) {
+          left = Math.max(12, rect.right - w - 10);
+        }
+        var top = Math.min(Math.max(12, rect.bottom - w * 0.85), vh - w - 12);
+        img.style.left = Math.round(left) + "px";
+        img.style.top = Math.round(top) + "px";
+
+        stage.appendChild(img);
+        requestAnimationFrame(function () {
+          img.classList.add("ee-visible");
+        });
+
+        window.setTimeout(function () {
+          stage.classList.add("ee-fade-out");
+          window.setTimeout(function () {
+            stage.remove();
+            activeEgg = false;
+          }, 260);
+        }, 2000);
+      }
+
+      function runPrometeoEgg(frame) {
+        preload([SPRITES.prometeoRun, SPRITES.prometeoDead]);
+        if (reducedMotionQuery.matches) {
+          runReducedMotionEgg(frame, SPRITES.prometeoDead, 128);
+          return;
+        }
+
+        activeEgg = true;
+        var stage = createStage();
+        var rect = frame.getBoundingClientRect();
+        var sprite = document.createElement("img");
+        sprite.src = SPRITES.prometeoRun;
+        sprite.alt = "";
+        sprite.className = "ee-sprite ee-prometeo";
+        sprite.setAttribute("aria-hidden", "true");
+        stage.appendChild(sprite);
+
+        var TOTAL_MS = 5000;
+        var T_JUMP = 650;
+        var T_MID = 1950;
+        var T_DEAD_END = 3450; // 1.5s haciéndose el muerto
+
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var runW = Math.max(92, Math.min(148, Math.round(vw * 0.14)));
+        var runH = Math.round(runW * 0.5);
+        var deadH = Math.round(runW * 0.82);
+
+        var startX = Math.max(8, Math.min(vw - runW - 8, rect.left + rect.width * 0.45 - runW / 2));
+        var startY = Math.max(16, Math.min(vh - runH - 60, rect.top + rect.height * 0.55));
+        var leftX = Math.max(10, Math.round(vw * 0.03));
+        var midX = Math.round((vw - runW) / 2);
+        var exitX = vw + 48;
+        var groundBottom = vh - 16;
+
+        var mode = "run";
+        var t0 = null;
+
+        function step(now) {
+          if (t0 === null) t0 = now;
+          var elapsed = now - t0;
+          var x = leftX;
+          var y = groundBottom - runH;
+          var rot = 0;
+
+          if (elapsed < T_JUMP) {
+            var p = elapsed / T_JUMP;
+            var ease = 1 - Math.pow(1 - p, 2);
+            x = startX + (leftX - startX) * ease;
+            var linearY = startY + (groundBottom - runH - startY) * p;
+            var arc = -Math.sin(p * Math.PI) * Math.min(100, vh * 0.14);
+            y = linearY + arc;
+            rot = Math.sin(p * Math.PI) * -10;
+          } else if (elapsed < T_MID) {
+            var p2 = (elapsed - T_JUMP) / (T_MID - T_JUMP);
+            x = leftX + (midX - leftX) * p2;
+            y = groundBottom - runH;
+          } else if (elapsed < T_DEAD_END) {
+            if (mode !== "dead") {
+              mode = "dead";
+              sprite.src = SPRITES.prometeoDead;
+            }
+            x = midX;
+            y = groundBottom - deadH;
+          } else if (elapsed < TOTAL_MS) {
+            if (mode !== "run-out") {
+              mode = "run-out";
+              sprite.src = SPRITES.prometeoRun;
+            }
+            var outElapsed = elapsed - T_DEAD_END;
+            var outDur = TOTAL_MS - T_DEAD_END;
+            var p3 = outElapsed / outDur;
+            x = midX + (exitX - midX) * p3;
+            var hop = outElapsed < 240 ? -Math.sin((outElapsed / 240) * Math.PI) * 28 : 0;
+            y = groundBottom - runH + hop;
+          } else {
+            stage.remove();
+            activeEgg = false;
+            return;
+          }
+
+          sprite.style.transform =
+            "translate3d(" + Math.round(x) + "px, " + Math.round(y) + "px, 0) rotate(" + rot.toFixed(1) + "deg)";
+          requestAnimationFrame(step);
+        }
+
+        requestAnimationFrame(step);
+      }
+
+      function runBubbletronEgg(frame) {
+        preload([SPRITES.bubbleRobot, SPRITES.bubblePop]);
+        if (reducedMotionQuery.matches) {
+          runReducedMotionEgg(frame, SPRITES.bubbleRobot, 108);
+          return;
+        }
+
+        activeEgg = true;
+        var stage = createStage();
+        var rect = frame.getBoundingClientRect();
+
+        var robot = document.createElement("img");
+        robot.src = SPRITES.bubbleRobot;
+        robot.alt = "";
+        robot.className = "ee-sprite ee-robot";
+        robot.setAttribute("aria-hidden", "true");
+        stage.appendChild(robot);
+
+        var poppedCount = 0;
+        var counter = document.createElement("div");
+        counter.className = "ee-counter";
+        counter.setAttribute("aria-hidden", "true");
+        counter.textContent = "Burbujas: 0";
+        stage.appendChild(counter);
+
+        var TOTAL_MS = 6000;
+        var T_JUMP = 580;
+        var T_EXIT = 5720;
+
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var robotW = Math.max(74, Math.min(112, Math.round(vw * 0.11)));
+        var robotH = Math.round(robotW * (167 / 182));
+
+        var startX = Math.max(8, Math.min(vw - robotW - 8, rect.left + rect.width * 0.45 - robotW / 2));
+        var startY = Math.max(16, Math.min(vh - robotH - 60, rect.top + rect.height * 0.55));
+        var leftX = Math.max(8, Math.round(vw * 0.02));
+        var exitX = vw + 48;
+        var groundY = vh - robotH - 18;
+
+        var bubbles = [];
+        var lastSpawn = 0;
+        var t0 = null;
+        var fading = false;
+
+        function spawnBubble(originX, originY, now) {
+          var size = Math.round(44 + Math.random() * 18);
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ee-bubble";
+          btn.tabIndex = -1;
+          btn.setAttribute("aria-hidden", "true");
+          btn.style.width = size + "px";
+          btn.style.height = size + "px";
+
+          var img = document.createElement("img");
+          img.src = SPRITES.bubblePop;
+          img.alt = "";
+          btn.appendChild(img);
+          stage.appendChild(btn);
+
+          var b = {
+            el: btn,
+            x: Math.min(Math.max(6, originX), vw - size - 6),
+            y: originY,
+            vy: 0.095 + Math.random() * 0.055,
+            amp: 10 + Math.random() * 14,
+            freq: 0.0028 + Math.random() * 0.002,
+            phase: Math.random() * Math.PI * 2,
+            born: now,
+            size: size,
+            popped: false
+          };
+
+          btn.addEventListener("pointerdown", function (ev) {
+            ev.stopPropagation();
+            if (b.popped) return;
+            b.popped = true;
+            poppedCount += 1;
+            counter.textContent = "Burbujas: " + poppedCount;
+            btn.classList.add("ee-popped");
+            btn.style.transform =
+              "translate3d(" + Math.round(b.curX) + "px, " + Math.round(b.curY) + "px, 0) scale(1.45)";
+            window.setTimeout(function () {
+              btn.remove();
+            }, 150);
+          });
+
+          bubbles.push(b);
+        }
+
+        function step(now) {
+          if (t0 === null) t0 = now;
+          var elapsed = now - t0;
+
+          if (elapsed >= TOTAL_MS) {
+            stage.remove();
+            activeEgg = false;
+            return;
+          }
+
+          var rx = leftX;
+          var ry = groundY;
+
+          if (elapsed < T_JUMP) {
+            var p = elapsed / T_JUMP;
+            var ease = 1 - Math.pow(1 - p, 2);
+            rx = startX + (leftX - startX) * ease;
+            ry = startY + (groundY - startY) * p - Math.sin(p * Math.PI) * Math.min(85, vh * 0.12);
+          } else {
+            var p2 = Math.min(1, (elapsed - T_JUMP) / (T_EXIT - T_JUMP));
+            rx = leftX + (exitX - leftX) * p2;
+            ry = groundY + Math.sin(elapsed * 0.012) * 4;
+
+            if (rx > 0 && rx < vw - robotW * 0.35 && now - lastSpawn > 310) {
+              lastSpawn = now;
+              spawnBubble(rx + robotW * 0.78, ry + robotH * 0.16, now);
+            }
+          }
+
+          robot.style.transform = "translate3d(" + Math.round(rx) + "px, " + Math.round(ry) + "px, 0)";
+
+          for (var i = bubbles.length - 1; i >= 0; i -= 1) {
+            var b = bubbles[i];
+            if (b.popped) continue;
+            var age = now - b.born;
+            var curX = Math.max(4, Math.min(vw - b.size - 4, b.x + Math.sin(age * b.freq + b.phase) * b.amp));
+            var curY = b.y - age * b.vy;
+            b.curX = curX;
+            b.curY = curY;
+            if (curY < -b.size - 10) {
+              b.el.remove();
+              bubbles.splice(i, 1);
+              continue;
+            }
+            b.el.style.transform = "translate3d(" + Math.round(curX) + "px, " + Math.round(curY) + "px, 0)";
+          }
+
+          if (elapsed >= T_EXIT && !fading) {
+            fading = true;
+            stage.classList.add("ee-fade-out");
+          }
+
+          requestAnimationFrame(step);
+        }
+
+        requestAnimationFrame(step);
+      }
+
+      function bindTripleTap(selector, runner) {
+        var frame = document.querySelector(selector);
+        if (!frame) return;
+
+        var clicks = [];
+        frame.addEventListener("click", function () {
+          if (activeEgg) return;
+          var now = Date.now();
+          clicks = clicks.filter(function (ts) {
+            return now - ts < TRIGGER_WINDOW_MS;
+          });
+          clicks.push(now);
+
+          if (clicks.length >= 3) {
+            clicks = [];
+            runner(frame);
+          } else {
+            triggerWiggle(frame);
+          }
+        });
+      }
+
+      bindTripleTap("#proyecto-prometeo .photo-frame", runPrometeoEgg);
+      bindTripleTap("#proyecto-bubbletron .photo-frame", runBubbletronEgg);
+    })();
+  </script>
 </body>
 </html>
