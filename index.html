@@ -49,10 +49,16 @@
     }
 
     #proyecto-prometeo .photo-frame,
-    #proyecto-bubbletron .photo-frame {
+    #proyecto-bubbletron .photo-frame,
+    #proyecto-prometeo .photo-frame img,
+    #proyecto-bubbletron .photo-frame img {
       cursor: pointer;
       user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+      -webkit-touch-callout: none;
       -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
     }
 
     @keyframes ee-wiggle {
@@ -440,6 +446,7 @@
                 height="440"
                 loading="lazy"
                 decoding="async"
+                draggable="false"
               >
             </figure>
           </div>
@@ -549,6 +556,7 @@
                 height="675"
                 loading="lazy"
                 decoding="async"
+                draggable="false"
               >
             </figure>
             <h3>Prometeo</h3>
@@ -986,12 +994,25 @@
         return stage;
       }
 
+      function getViewportSize() {
+        var vw = document.documentElement.clientWidth || window.innerWidth;
+        var vh = window.innerHeight;
+        if (window.visualViewport && window.visualViewport.height) {
+          vh = Math.min(vh, Math.round(window.visualViewport.height));
+        }
+        return { vw: vw, vh: vh };
+      }
+
       function triggerWiggle(frame) {
+        if (frame._eeWiggleTimer) {
+          window.clearTimeout(frame._eeWiggleTimer);
+        }
         frame.classList.remove("ee-wiggling");
         void frame.offsetWidth;
         frame.classList.add("ee-wiggling");
-        window.setTimeout(function () {
+        frame._eeWiggleTimer = window.setTimeout(function () {
           frame.classList.remove("ee-wiggling");
+          frame._eeWiggleTimer = null;
         }, 340);
       }
 
@@ -999,8 +1020,9 @@
         activeEgg = true;
         var stage = createStage();
         var rect = frame.getBoundingClientRect();
-        var vw = window.innerWidth;
-        var vh = window.innerHeight;
+        var vp = getViewportSize();
+        var vw = vp.vw;
+        var vh = vp.vh;
         var w = Math.min(widthPx, Math.round(vw * 0.28));
 
         var img = document.createElement("img");
@@ -1054,8 +1076,9 @@
         var T_MID = 1950;
         var T_DEAD_END = 3450; // 1.5s haciéndose el muerto
 
-        var vw = window.innerWidth;
-        var vh = window.innerHeight;
+        var vp = getViewportSize();
+        var vw = vp.vw;
+        var vh = vp.vh;
         var runW = Math.max(92, Math.min(148, Math.round(vw * 0.14)));
         var runH = Math.round(runW * 0.5);
         var deadH = Math.round(runW * 0.82);
@@ -1065,7 +1088,7 @@
         var leftX = Math.max(10, Math.round(vw * 0.03));
         var midX = Math.round((vw - runW) / 2);
         var exitX = vw + 48;
-        var groundBottom = vh - 16;
+        var groundBottom = vh - 20;
 
         var mode = "run";
         var t0 = null;
@@ -1150,8 +1173,9 @@
         var T_JUMP = 580;
         var T_EXIT = 5720;
 
-        var vw = window.innerWidth;
-        var vh = window.innerHeight;
+        var vp = getViewportSize();
+        var vw = vp.vw;
+        var vh = vp.vh;
         var robotW = Math.max(74, Math.min(112, Math.round(vw * 0.11)));
         var robotH = Math.round(robotW * (167 / 182));
 
@@ -1159,7 +1183,7 @@
         var startY = Math.max(16, Math.min(vh - robotH - 60, rect.top + rect.height * 0.55));
         var leftX = Math.max(8, Math.round(vw * 0.02));
         var exitX = vw + 48;
-        var groundY = vh - robotH - 18;
+        var groundY = vh - robotH - 20;
 
         var bubbles = [];
         var lastSpawn = 0;
@@ -1196,6 +1220,7 @@
           };
 
           btn.addEventListener("pointerdown", function (ev) {
+            ev.preventDefault();
             ev.stopPropagation();
             if (b.popped) return;
             b.popped = true;
@@ -1270,13 +1295,28 @@
         requestAnimationFrame(step);
       }
 
-      function bindTripleTap(selector, runner) {
-        var frame = document.querySelector(selector);
-        if (!frame) return;
+      function bindTripleTap(imgSelector, preloadUrls, runner) {
+        var img = document.querySelector(imgSelector);
+        if (!img) return;
+        var frame = img.closest(".photo-frame") || img;
+
+        img.draggable = false;
+        img.addEventListener("dragstart", function (ev) {
+          ev.preventDefault();
+        });
 
         var clicks = [];
-        frame.addEventListener("click", function () {
+        var preloaded = false;
+        var pointerDownState = null;
+        var lastPointerTapTs = 0;
+
+        function registerTap() {
           if (activeEgg) return;
+          if (!preloaded) {
+            preloaded = true;
+            preload(preloadUrls);
+          }
+
           var now = Date.now();
           clicks = clicks.filter(function (ts) {
             return now - ts < TRIGGER_WINDOW_MS;
@@ -1289,11 +1329,52 @@
           } else {
             triggerWiggle(frame);
           }
+        }
+
+        img.addEventListener("pointerdown", function (ev) {
+          if (ev.pointerType === "mouse" && ev.button !== 0) return;
+          if (!ev.isPrimary) return;
+          pointerDownState = {
+            id: ev.pointerId,
+            x: ev.clientX,
+            y: ev.clientY,
+            ts: Date.now()
+          };
+        });
+
+        img.addEventListener("pointerup", function (ev) {
+          if (!pointerDownState || pointerDownState.id !== ev.pointerId) return;
+          var dx = ev.clientX - pointerDownState.x;
+          var dy = ev.clientY - pointerDownState.y;
+          var dt = Date.now() - pointerDownState.ts;
+          pointerDownState = null;
+
+          if (Math.hypot(dx, dy) <= 28 && dt < 700) {
+            lastPointerTapTs = Date.now();
+            registerTap();
+          }
+        });
+
+        img.addEventListener("pointercancel", function () {
+          pointerDownState = null;
+        });
+
+        img.addEventListener("click", function () {
+          if (Date.now() - lastPointerTapTs < 450) return;
+          registerTap();
         });
       }
 
-      bindTripleTap("#proyecto-prometeo .photo-frame", runPrometeoEgg);
-      bindTripleTap("#proyecto-bubbletron .photo-frame", runBubbletronEgg);
+      bindTripleTap(
+        "#proyecto-prometeo .photo-frame img",
+        [SPRITES.prometeoRun, SPRITES.prometeoDead],
+        runPrometeoEgg
+      );
+      bindTripleTap(
+        "#proyecto-bubbletron .photo-frame img",
+        [SPRITES.bubbleRobot, SPRITES.bubblePop],
+        runBubbletronEgg
+      );
     })();
   </script>
 </body>
