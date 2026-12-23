@@ -1229,13 +1229,15 @@
           var midX = Math.round(vw * 0.5);
           var targetRunSpeed = Math.max(360, Math.min(680, vw * 0.52));
 
-          // Arco inicial desde la tarjeta hasta el suelo izquierdo
-          var flightTime = 0.52;
+          // Arco parabólico real desde la tarjeta hasta landingX (tiempo exacto de vuelo)
+          var jumpVy = -430;
+          var dyJump = Math.max(0, groundY - startY);
+          var exactFlight = (-jumpVy + Math.sqrt(jumpVy * jumpVy + 2 * GRAVITY * dyJump)) / GRAVITY;
           var p = {
             x: startX,
             y: startY,
-            vx: (landingX - startX) / flightTime,
-            vy: (groundY - startY - 0.5 * GRAVITY * flightTime * flightTime) / flightTime,
+            vx: (landingX - startX) / exactFlight,
+            vy: jumpVy,
             sx: 1,
             sy: 1,
             tilt: 0,
@@ -1245,9 +1247,6 @@
             frameIdx: 0,
             frameAccum: 0
           };
-          if (p.vy > -320) {
-            p.vy = -420;
-          }
 
           var particles = [];
           var zzz = [];
@@ -1284,7 +1283,7 @@
 
             if (p.state === "jump-in") {
               p.vy += GRAVITY * dt;
-              p.x += p.vx * dt;
+              p.x = Math.max(spriteW * 0.45, Math.min(vw - spriteW * 0.45, p.x + p.vx * dt));
               p.y += p.vy * dt;
               p.tilt = Math.max(-0.32, Math.min(0.28, p.vy / 1700));
               p.frameAccum += dt;
@@ -1494,17 +1493,19 @@
           var robotSize = Math.max(92, Math.min(130, Math.round(vw * 0.115)));
           var startX = Math.max(robotSize * 0.6, Math.min(vw - robotSize * 0.6, rect.left + rect.width * 0.5));
           var startY = Math.max(robotSize + 20, Math.min(groundY - 30, rect.top + rect.height * 0.72));
-          var landX = Math.max(robotSize * 0.55, Math.round(vw * 0.08));
-          var shootStopX = Math.max(robotSize * 0.85, Math.round(vw * (vw < 600 ? 0.24 : 0.28)));
+          var landX = Math.max(robotSize * 0.65, Math.round(vw * 0.14));
+          var shootStopX = Math.max(robotSize * 0.9, Math.round(vw * (vw < 600 ? 0.25 : 0.30)));
           var walkSpeed = Math.max(190, Math.min(340, vw * 0.26));
           var exitSpeed = Math.max(320, vw * 0.52);
 
-          var flightTime = 0.50;
+          var botJumpVy = -390;
+          var botDy = Math.max(0, groundY - startY);
+          var botFlight = (-botJumpVy + Math.sqrt(botJumpVy * botJumpVy + 2 * GRAVITY * botDy)) / GRAVITY;
           var bot = {
             x: startX,
             y: startY,
-            vx: (landX - startX) / flightTime,
-            vy: (groundY - startY - 0.5 * GRAVITY * flightTime * flightTime) / flightTime,
+            vx: (landX - startX) / botFlight,
+            vy: botJumpVy,
             sx: 1,
             sy: 1,
             tilt: 0,
@@ -1516,9 +1517,6 @@
             frameIdx: 0,
             frameAccum: 0
           };
-          if (bot.vy > -300) {
-            bot.vy = -380;
-          }
 
           var bubbles = [];
           var particles = [];
@@ -1605,7 +1603,7 @@
             if (bot.state === "jump-in") {
               bot.row = WALK_ROW;
               bot.vy += GRAVITY * dt;
-              bot.x += bot.vx * dt;
+              bot.x = Math.max(robotSize * 0.5, Math.min(vw - robotSize * 0.5, bot.x + bot.vx * dt));
               bot.y += bot.vy * dt;
               bot.tilt = Math.max(-0.22, Math.min(0.22, bot.vy / 2000));
               bot.frameAccum += dt;
