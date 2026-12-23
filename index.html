@@ -78,59 +78,35 @@
       z-index: 9999;
       pointer-events: none;
       overflow: hidden;
-      transition: opacity 240ms ease;
+      transition: opacity 260ms ease;
     }
 
     .ee-stage.ee-fade-out {
       opacity: 0;
     }
 
-    .ee-sprite {
+    .ee-canvas {
       position: fixed;
-      left: 0;
-      top: 0;
-      pointer-events: none;
-      user-select: none;
-      max-width: none;
-      will-change: transform;
-    }
-
-    .ee-prometeo {
-      width: clamp(92px, 14vw, 148px);
-      height: auto;
-    }
-
-    .ee-robot {
-      width: clamp(74px, 11vw, 112px);
-      height: auto;
-    }
-
-    .ee-bubble {
-      position: fixed;
-      left: 0;
-      top: 0;
-      padding: 0;
-      border: 0;
-      background: transparent;
-      pointer-events: auto;
-      cursor: pointer;
-      user-select: none;
-      -webkit-tap-highlight-color: transparent;
-      touch-action: manipulation;
-      will-change: transform, opacity;
-      transition: opacity 140ms ease;
-    }
-
-    .ee-bubble img {
+      inset: 0;
       width: 100%;
       height: 100%;
       display: block;
       pointer-events: none;
     }
 
-    .ee-bubble.ee-popped {
-      pointer-events: none;
-      opacity: 0;
+    .ee-bubble-hit {
+      position: fixed;
+      left: 0;
+      top: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      pointer-events: auto;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
     }
 
     .ee-counter {
@@ -147,6 +123,11 @@
       border: 1px solid var(--border-on-anchor);
       border-radius: var(--radius-pill);
       pointer-events: none;
+      transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .ee-counter.ee-bump {
+      transform: scale(1.08);
     }
 
     .ee-static-sprite {
@@ -972,18 +953,53 @@
       var activeEgg = false;
       var reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+      var PROMETEO_FRAMES = [
+        "images/prometeo/frame-1.png",
+        "images/prometeo/frame-2.png",
+        "images/prometeo/frame-3.png",
+        "images/prometeo/frame-4.png",
+        "images/prometeo/frame-5.png",
+        "images/prometeo/frame-6.png"
+      ];
       var SPRITES = {
-        prometeoRun: "images/sprite-prometeo-corriendo.gif",
         prometeoDead: "images/sprite-prometeo-muerto.png",
-        bubbleRobot: "images/sprite-bubbletron-robot.png",
+        bubbleSheet: "images/sprite-bubbletron-robot-sheet.png",
+        bubbleStatic: "images/sprite-bubbletron-robot.png",
         bubblePop: "images/sprite-bubbletron-burbuja.png"
       };
 
-      function preload(urls) {
-        urls.forEach(function (src) {
+      var imageCache = {};
+
+      function loadImage(src) {
+        if (imageCache[src]) {
+          return imageCache[src];
+        }
+        var p = new Promise(function (resolve) {
           var img = new Image();
+          img.decoding = "async";
+          img.onload = function () {
+            resolve(img);
+          };
+          img.onerror = function () {
+            resolve(null);
+          };
           img.src = src;
         });
+        imageCache[src] = p;
+        return p;
+      }
+
+      function preloadAll(urls) {
+        return Promise.all(urls.map(loadImage));
+      }
+
+      function getViewportSize() {
+        var vw = document.documentElement.clientWidth || window.innerWidth;
+        var vh = window.innerHeight;
+        if (window.visualViewport && window.visualViewport.height) {
+          vh = Math.min(vh, Math.round(window.visualViewport.height));
+        }
+        return { vw: vw, vh: vh };
       }
 
       function createStage() {
@@ -994,13 +1010,136 @@
         return stage;
       }
 
-      function getViewportSize() {
-        var vw = document.documentElement.clientWidth || window.innerWidth;
-        var vh = window.innerHeight;
-        if (window.visualViewport && window.visualViewport.height) {
-          vh = Math.min(vh, Math.round(window.visualViewport.height));
+      function createCanvasStage(gameName) {
+        var stage = createStage();
+        var canvas = document.createElement("canvas");
+        canvas.className = "ee-canvas";
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.dataset.eeGame = gameName;
+        stage.appendChild(canvas);
+
+        var ctx = canvas.getContext("2d");
+        var state = { vw: 0, vh: 0, dpr: 1 };
+
+        function resize() {
+          var vp = getViewportSize();
+          state.vw = vp.vw;
+          state.vh = vp.vh;
+          state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.round(state.vw * state.dpr);
+          canvas.height = Math.round(state.vh * state.dpr);
+          ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
         }
-        return { vw: vw, vh: vh };
+
+        resize();
+        window.addEventListener("resize", resize);
+
+        function destroy() {
+          window.removeEventListener("resize", resize);
+          stage.remove();
+          activeEgg = false;
+        }
+
+        return {
+          stage: stage,
+          canvas: canvas,
+          ctx: ctx,
+          size: state,
+          destroy: destroy
+        };
+      }
+
+      function drawGroundShadow(ctx, cx, groundY, heightAbove, baseRx, baseRy) {
+        var factor = Math.max(0.28, 1 - Math.max(0, heightAbove) / 340);
+        ctx.save();
+        ctx.fillStyle = "rgba(17, 20, 24, " + (0.24 * factor).toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.ellipse(cx, groundY + 3, baseRx * factor, baseRy * factor, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function spawnDust(particles, x, y, count, dir) {
+        for (var i = 0; i < count; i += 1) {
+          particles.push({
+            kind: "dust",
+            x: x + (Math.random() - 0.5) * 20,
+            y: y - Math.random() * 6,
+            vx: (dir || 0) * (35 + Math.random() * 55) + (Math.random() - 0.5) * 65,
+            vy: -(25 + Math.random() * 65),
+            r: 3 + Math.random() * 4.5,
+            life: 0,
+            maxLife: 0.34 + Math.random() * 0.22,
+            color: "160, 152, 146"
+          });
+        }
+      }
+
+      function spawnBubblePopParticles(particles, x, y, radius) {
+        particles.push({
+          kind: "ring",
+          x: x,
+          y: y,
+          r: radius * 0.55,
+          maxR: radius * 1.45,
+          life: 0,
+          maxLife: 0.26
+        });
+        var colors = ["142, 202, 230", "184, 227, 245", "110, 185, 220", "232, 247, 255"];
+        for (var i = 0; i < 12; i += 1) {
+          var angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.35;
+          var speed = 90 + Math.random() * 150;
+          particles.push({
+            kind: "drop",
+            x: x + Math.cos(angle) * radius * 0.35,
+            y: y + Math.sin(angle) * radius * 0.35,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 35,
+            r: 2.6 + Math.random() * 3.4,
+            life: 0,
+            maxLife: 0.38 + Math.random() * 0.22,
+            color: colors[i % colors.length]
+          });
+        }
+      }
+
+      function updateAndDrawParticles(ctx, particles, dt) {
+        for (var i = particles.length - 1; i >= 0; i -= 1) {
+          var p = particles[i];
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            particles.splice(i, 1);
+            continue;
+          }
+          var t = p.life / p.maxLife;
+          var alpha = 1 - t;
+
+          if (p.kind === "ring") {
+            var curR = p.r + (p.maxR - p.r) * (1 - Math.pow(1 - t, 2));
+            ctx.save();
+            ctx.strokeStyle = "rgba(120, 195, 232, " + (alpha * 0.85).toFixed(3) + ")";
+            ctx.lineWidth = Math.max(1, 3 * alpha);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, curR, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            if (p.kind === "drop") {
+              p.vy += 420 * dt;
+            } else {
+              p.vx *= Math.exp(-3.5 * dt);
+              p.vy -= 12 * dt;
+            }
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            ctx.save();
+            ctx.fillStyle = "rgba(" + p.color + ", " + (alpha * 0.85).toFixed(3) + ")";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * (p.kind === "dust" ? 1 + t * 0.65 : alpha * 0.9 + 0.15), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
       }
 
       function triggerWiggle(frame) {
@@ -1055,244 +1194,582 @@
       }
 
       function runPrometeoEgg(frame) {
-        preload([SPRITES.prometeoRun, SPRITES.prometeoDead]);
         if (reducedMotionQuery.matches) {
           runReducedMotionEgg(frame, SPRITES.prometeoDead, 128);
           return;
         }
 
         activeEgg = true;
-        var stage = createStage();
         var rect = frame.getBoundingClientRect();
-        var sprite = document.createElement("img");
-        sprite.src = SPRITES.prometeoRun;
-        sprite.alt = "";
-        sprite.className = "ee-sprite ee-prometeo";
-        sprite.setAttribute("aria-hidden", "true");
-        stage.appendChild(sprite);
+        var urls = PROMETEO_FRAMES.concat([SPRITES.prometeoDead]);
 
-        var TOTAL_MS = 5000;
-        var T_JUMP = 650;
-        var T_MID = 1950;
-        var T_DEAD_END = 3450; // 1.5s haciéndose el muerto
-
-        var vp = getViewportSize();
-        var vw = vp.vw;
-        var vh = vp.vh;
-        var runW = Math.max(92, Math.min(148, Math.round(vw * 0.14)));
-        var runH = Math.round(runW * 0.5);
-        var deadH = Math.round(runW * 0.82);
-
-        var startX = Math.max(8, Math.min(vw - runW - 8, rect.left + rect.width * 0.45 - runW / 2));
-        var startY = Math.max(16, Math.min(vh - runH - 60, rect.top + rect.height * 0.55));
-        var leftX = Math.max(10, Math.round(vw * 0.03));
-        var midX = Math.round((vw - runW) / 2);
-        var exitX = vw + 48;
-        var groundBottom = vh - 20;
-
-        var mode = "run";
-        var t0 = null;
-
-        function step(now) {
-          if (t0 === null) t0 = now;
-          var elapsed = now - t0;
-          var x = leftX;
-          var y = groundBottom - runH;
-          var rot = 0;
-
-          if (elapsed < T_JUMP) {
-            var p = elapsed / T_JUMP;
-            var ease = 1 - Math.pow(1 - p, 2);
-            x = startX + (leftX - startX) * ease;
-            var linearY = startY + (groundBottom - runH - startY) * p;
-            var arc = -Math.sin(p * Math.PI) * Math.min(100, vh * 0.14);
-            y = linearY + arc;
-            rot = Math.sin(p * Math.PI) * -10;
-          } else if (elapsed < T_MID) {
-            var p2 = (elapsed - T_JUMP) / (T_MID - T_JUMP);
-            x = leftX + (midX - leftX) * p2;
-            y = groundBottom - runH;
-          } else if (elapsed < T_DEAD_END) {
-            if (mode !== "dead") {
-              mode = "dead";
-              sprite.src = SPRITES.prometeoDead;
-            }
-            x = midX;
-            y = groundBottom - deadH;
-          } else if (elapsed < TOTAL_MS) {
-            if (mode !== "run-out") {
-              mode = "run-out";
-              sprite.src = SPRITES.prometeoRun;
-            }
-            var outElapsed = elapsed - T_DEAD_END;
-            var outDur = TOTAL_MS - T_DEAD_END;
-            var p3 = outElapsed / outDur;
-            x = midX + (exitX - midX) * p3;
-            var hop = outElapsed < 240 ? -Math.sin((outElapsed / 240) * Math.PI) * 28 : 0;
-            y = groundBottom - runH + hop;
-          } else {
-            stage.remove();
+        preloadAll(urls).then(function (loaded) {
+          var runFrames = loaded.slice(0, PROMETEO_FRAMES.length).filter(Boolean);
+          var deadImg = loaded[PROMETEO_FRAMES.length];
+          if (!runFrames.length || !deadImg) {
             activeEgg = false;
             return;
           }
 
-          sprite.style.transform =
-            "translate3d(" + Math.round(x) + "px, " + Math.round(y) + "px, 0) rotate(" + rot.toFixed(1) + "deg)";
-          requestAnimationFrame(step);
-        }
+          var world = createCanvasStage("prometeo");
+          var ctx = world.ctx;
+          var canvas = world.canvas;
+          var vw = world.size.vw;
+          var vh = world.size.vh;
 
-        requestAnimationFrame(step);
+          var GRAVITY = 1520;
+          var groundY = vh - 24;
+          var spriteW = Math.max(112, Math.min(164, Math.round(vw * 0.145)));
+          var runH = Math.round(spriteW * 0.5);
+          var deadH = Math.round(spriteW * (262 / 320));
+
+          var startX = Math.max(spriteW * 0.55, Math.min(vw - spriteW * 0.55, rect.left + rect.width * 0.5));
+          var startY = Math.max(runH + 20, Math.min(groundY - 40, rect.top + rect.height * 0.72));
+          var landingX = Math.max(spriteW * 0.6, Math.round(vw * 0.1));
+          var midX = Math.round(vw * 0.5);
+          var targetRunSpeed = Math.max(360, Math.min(680, vw * 0.52));
+
+          // Arco inicial desde la tarjeta hasta el suelo izquierdo
+          var flightTime = 0.52;
+          var p = {
+            x: startX,
+            y: startY,
+            vx: (landingX - startX) / flightTime,
+            vy: (groundY - startY - 0.5 * GRAVITY * flightTime * flightTime) / flightTime,
+            sx: 1,
+            sy: 1,
+            tilt: 0,
+            state: "jump-in",
+            stateTime: 0,
+            bounces: 0,
+            frameIdx: 0,
+            frameAccum: 0
+          };
+          if (p.vy > -320) {
+            p.vy = -420;
+          }
+
+          var particles = [];
+          var zzz = [];
+          var lastZzz = 0;
+          var fading = false;
+          var lastNow = null;
+
+          function spawnZzz() {
+            zzz.push({
+              x: p.x + spriteW * 0.24 + (Math.random() - 0.5) * 14,
+              y: p.y - deadH * 0.78,
+              vx: 10 + Math.random() * 14,
+              vy: -(28 + Math.random() * 18),
+              size: 15 + Math.random() * 6,
+              phase: Math.random() * Math.PI * 2,
+              life: 0,
+              maxLife: 1.15
+            });
+          }
+
+          function step(now) {
+            if (lastNow === null) lastNow = now;
+            var dt = Math.min((now - lastNow) / 1000, 0.05);
+            lastNow = now;
+
+            vw = world.size.vw;
+            vh = world.size.vh;
+            groundY = vh - 24;
+            p.stateTime += dt;
+
+            // Retorno elástico de squash & stretch
+            p.sx += (1 - p.sx) * Math.min(1, dt * 14);
+            p.sy += (1 - p.sy) * Math.min(1, dt * 14);
+
+            if (p.state === "jump-in") {
+              p.vy += GRAVITY * dt;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              p.tilt = Math.max(-0.32, Math.min(0.28, p.vy / 1700));
+              p.frameAccum += dt;
+              if (p.frameAccum >= 0.11) {
+                p.frameAccum = 0;
+                p.frameIdx = (p.frameIdx + 1) % runFrames.length;
+              }
+              if (p.y >= groundY) {
+                p.y = groundY;
+                if (p.bounces === 0 && Math.abs(p.vy) > 190) {
+                  p.vy = -Math.abs(p.vy) * 0.26;
+                  p.vx *= 0.35;
+                  p.bounces += 1;
+                  p.sx = 1.16;
+                  p.sy = 0.84;
+                  spawnDust(particles, p.x, groundY, 5, -1);
+                } else {
+                  p.vy = 0;
+                  p.vx = Math.max(120, targetRunSpeed * 0.45);
+                  p.sx = 1.1;
+                  p.sy = 0.9;
+                  p.state = "run-mid";
+                  p.stateTime = 0;
+                  spawnDust(particles, p.x - spriteW * 0.2, groundY, 4, -1);
+                }
+              }
+            } else if (p.state === "run-mid") {
+              p.vx += (targetRunSpeed - p.vx) * Math.min(1, dt * 6);
+              p.x += p.vx * dt;
+              p.y = groundY;
+              p.tilt = Math.min(0.11, p.vx / 4200);
+              p.frameAccum += dt;
+              if (p.frameAccum >= 0.095) {
+                p.frameAccum = 0;
+                p.frameIdx = (p.frameIdx + 1) % runFrames.length;
+              }
+              if (p.x >= midX - 28) {
+                p.state = "skid";
+                p.stateTime = 0;
+                spawnDust(particles, p.x + spriteW * 0.22, groundY, 6, 1);
+              }
+            } else if (p.state === "skid") {
+              p.vx *= Math.exp(-8.5 * dt);
+              p.x += p.vx * dt;
+              p.y = groundY;
+              p.tilt = -Math.min(0.14, p.vx / 2200);
+              if (p.vx < 38 || p.stateTime > 0.36) {
+                p.vx = 0;
+                p.vy = -170;
+                p.state = "dead";
+                p.stateTime = 0;
+                p.tilt = 0;
+                lastZzz = 0;
+              }
+            } else if (p.state === "dead") {
+              if (p.y < groundY || p.vy < 0) {
+                p.vy += GRAVITY * dt;
+                p.y += p.vy * dt;
+                if (p.y >= groundY) {
+                  p.y = groundY;
+                  p.vy = 0;
+                  p.sx = 1.14;
+                  p.sy = 0.86;
+                  spawnDust(particles, p.x, groundY, 5, 0);
+                }
+              }
+              if (p.stateTime - lastZzz >= 0.42 && p.stateTime < 1.35) {
+                lastZzz = p.stateTime;
+                spawnZzz();
+              }
+              if (p.stateTime >= 1.5) {
+                p.state = "wake-jump";
+                p.stateTime = 0;
+                p.vy = -440;
+                p.vx = targetRunSpeed * 0.95;
+                p.sx = 0.88;
+                p.sy = 1.14;
+                spawnDust(particles, p.x, groundY, 6, -1);
+              }
+            } else if (p.state === "wake-jump") {
+              p.vy += GRAVITY * dt;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              p.tilt = Math.max(-0.24, Math.min(0.2, p.vy / 2000));
+              p.frameAccum += dt;
+              if (p.frameAccum >= 0.09) {
+                p.frameAccum = 0;
+                p.frameIdx = (p.frameIdx + 1) % runFrames.length;
+              }
+              if (p.y >= groundY) {
+                p.y = groundY;
+                p.vy = 0;
+                p.sx = 1.14;
+                p.sy = 0.86;
+                p.state = "run-out";
+                p.stateTime = 0;
+                spawnDust(particles, p.x - spriteW * 0.25, groundY, 5, -1);
+              }
+            } else if (p.state === "run-out") {
+              p.vx += (targetRunSpeed * 1.28 - p.vx) * Math.min(1, dt * 6);
+              p.x += p.vx * dt;
+              p.y = groundY;
+              p.tilt = Math.min(0.14, p.vx / 3800);
+              p.frameAccum += dt;
+              if (p.frameAccum >= 0.088) {
+                p.frameAccum = 0;
+                p.frameIdx = (p.frameIdx + 1) % runFrames.length;
+              }
+              if (p.x > vw + spriteW * 0.8 && !fading) {
+                fading = true;
+                world.stage.classList.add("ee-fade-out");
+                window.setTimeout(world.destroy, 260);
+                return;
+              }
+            }
+
+            canvas.dataset.eeState = p.state;
+            canvas.dataset.eeFrame = p.state === "dead" ? "dead" : String(p.frameIdx + 1);
+
+            ctx.clearRect(0, 0, vw, vh);
+
+            var heightAbove = Math.max(0, groundY - p.y);
+            drawGroundShadow(ctx, p.x, groundY, heightAbove, spriteW * 0.36, 7);
+            updateAndDrawParticles(ctx, particles, dt);
+
+            // Dibujar personaje con squash/stretch, inclinación y ciclo de frames real
+            var activeImg = p.state === "dead" ? deadImg : runFrames[p.frameIdx];
+            var drawH = p.state === "dead" ? deadH : runH;
+            var bob = (p.state === "run-mid" || p.state === "run-out")
+              ? -Math.abs(Math.sin(p.frameIdx * (Math.PI / 3))) * 4
+              : 0;
+
+            ctx.save();
+            ctx.translate(p.x, p.y + bob);
+            ctx.rotate(p.tilt);
+            ctx.scale(p.sx, p.sy);
+            ctx.drawImage(activeImg, -spriteW / 2, -drawH, spriteW, drawH);
+            ctx.restore();
+
+            // Dibujar "Zzz" flotantes mientras se hace el muerto
+            for (var z = zzz.length - 1; z >= 0; z -= 1) {
+              var item = zzz[z];
+              item.life += dt;
+              if (item.life >= item.maxLife) {
+                zzz.splice(z, 1);
+                continue;
+              }
+              item.x += (item.vx + Math.sin(item.life * 6 + item.phase) * 18) * dt;
+              item.y += item.vy * dt;
+              var zp = item.life / item.maxLife;
+              var zAlpha = zp < 0.2 ? zp / 0.2 : 1 - (zp - 0.2) / 0.8;
+              ctx.save();
+              ctx.font = "700 " + Math.round(item.size) + "px \"Bricolage Grotesque\", system-ui, sans-serif";
+              ctx.fillStyle = "rgba(17, 20, 24, " + (zAlpha * 0.88).toFixed(3) + ")";
+              ctx.strokeStyle = "rgba(255, 255, 255, " + (zAlpha * 0.92).toFixed(3) + ")";
+              ctx.lineWidth = 3;
+              ctx.strokeText("Z", item.x, item.y);
+              ctx.fillText("Z", item.x, item.y);
+              ctx.restore();
+            }
+
+            requestAnimationFrame(step);
+          }
+
+          requestAnimationFrame(step);
+        });
       }
 
       function runBubbletronEgg(frame) {
-        preload([SPRITES.bubbleRobot, SPRITES.bubblePop]);
         if (reducedMotionQuery.matches) {
-          runReducedMotionEgg(frame, SPRITES.bubbleRobot, 108);
+          runReducedMotionEgg(frame, SPRITES.bubbleStatic, 108);
           return;
         }
 
         activeEgg = true;
-        var stage = createStage();
         var rect = frame.getBoundingClientRect();
 
-        var robot = document.createElement("img");
-        robot.src = SPRITES.bubbleRobot;
-        robot.alt = "";
-        robot.className = "ee-sprite ee-robot";
-        robot.setAttribute("aria-hidden", "true");
-        stage.appendChild(robot);
-
-        var poppedCount = 0;
-        var counter = document.createElement("div");
-        counter.className = "ee-counter";
-        counter.setAttribute("aria-hidden", "true");
-        counter.textContent = "Burbujas: 0";
-        stage.appendChild(counter);
-
-        var TOTAL_MS = 6000;
-        var T_JUMP = 580;
-        var T_EXIT = 5720;
-
-        var vp = getViewportSize();
-        var vw = vp.vw;
-        var vh = vp.vh;
-        var robotW = Math.max(74, Math.min(112, Math.round(vw * 0.11)));
-        var robotH = Math.round(robotW * (167 / 182));
-
-        var startX = Math.max(8, Math.min(vw - robotW - 8, rect.left + rect.width * 0.45 - robotW / 2));
-        var startY = Math.max(16, Math.min(vh - robotH - 60, rect.top + rect.height * 0.55));
-        var leftX = Math.max(8, Math.round(vw * 0.02));
-        var exitX = vw + 48;
-        var groundY = vh - robotH - 20;
-
-        var bubbles = [];
-        var lastSpawn = 0;
-        var t0 = null;
-        var fading = false;
-
-        function spawnBubble(originX, originY, now) {
-          var size = Math.round(44 + Math.random() * 18);
-          var btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "ee-bubble";
-          btn.tabIndex = -1;
-          btn.setAttribute("aria-hidden", "true");
-          btn.style.width = size + "px";
-          btn.style.height = size + "px";
-
-          var img = document.createElement("img");
-          img.src = SPRITES.bubblePop;
-          img.alt = "";
-          btn.appendChild(img);
-          stage.appendChild(btn);
-
-          var b = {
-            el: btn,
-            x: Math.min(Math.max(6, originX), vw - size - 6),
-            y: originY,
-            vy: 0.095 + Math.random() * 0.055,
-            amp: 10 + Math.random() * 14,
-            freq: 0.0028 + Math.random() * 0.002,
-            phase: Math.random() * Math.PI * 2,
-            born: now,
-            size: size,
-            popped: false
-          };
-
-          btn.addEventListener("pointerdown", function (ev) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (b.popped) return;
-            b.popped = true;
-            poppedCount += 1;
-            counter.textContent = "Burbujas: " + poppedCount;
-            btn.classList.add("ee-popped");
-            btn.style.transform =
-              "translate3d(" + Math.round(b.curX) + "px, " + Math.round(b.curY) + "px, 0) scale(1.45)";
-            window.setTimeout(function () {
-              btn.remove();
-            }, 150);
-          });
-
-          bubbles.push(b);
-        }
-
-        function step(now) {
-          if (t0 === null) t0 = now;
-          var elapsed = now - t0;
-
-          if (elapsed >= TOTAL_MS) {
-            stage.remove();
+        preloadAll([SPRITES.bubbleSheet, SPRITES.bubblePop]).then(function (loaded) {
+          var sheet = loaded[0];
+          var bubbleImg = loaded[1];
+          if (!sheet || !bubbleImg) {
             activeEgg = false;
             return;
           }
 
-          var rx = leftX;
-          var ry = groundY;
+          var world = createCanvasStage("bubbletron");
+          var ctx = world.ctx;
+          var canvas = world.canvas;
+          var vw = world.size.vw;
+          var vh = world.size.vh;
 
-          if (elapsed < T_JUMP) {
-            var p = elapsed / T_JUMP;
-            var ease = 1 - Math.pow(1 - p, 2);
-            rx = startX + (leftX - startX) * ease;
-            ry = startY + (groundY - startY) * p - Math.sin(p * Math.PI) * Math.min(85, vh * 0.12);
-          } else {
-            var p2 = Math.min(1, (elapsed - T_JUMP) / (T_EXIT - T_JUMP));
-            rx = leftX + (exitX - leftX) * p2;
-            ry = groundY + Math.sin(elapsed * 0.012) * 4;
+          // Hoja 1200x1200 en celdas exactas de 200x200 (fila 0: caminar, fila 2: disparar)
+          var CELL = Math.round(sheet.naturalWidth / 6) || 200;
+          var WALK_ROW = 0;
+          var SHOOT_ROW = 2;
+          var ROW_FRAMES = 4;
 
-            if (rx > 0 && rx < vw - robotW * 0.35 && now - lastSpawn > 310) {
-              lastSpawn = now;
-              spawnBubble(rx + robotW * 0.78, ry + robotH * 0.16, now);
-            }
+          var poppedCount = 0;
+          var counter = document.createElement("div");
+          counter.className = "ee-counter";
+          counter.setAttribute("aria-hidden", "true");
+          counter.textContent = "Burbujas: 0";
+          world.stage.appendChild(counter);
+
+          var GRAVITY = 1480;
+          var groundY = vh - 22;
+          var robotSize = Math.max(92, Math.min(130, Math.round(vw * 0.115)));
+          var startX = Math.max(robotSize * 0.6, Math.min(vw - robotSize * 0.6, rect.left + rect.width * 0.5));
+          var startY = Math.max(robotSize + 20, Math.min(groundY - 30, rect.top + rect.height * 0.72));
+          var landX = Math.max(robotSize * 0.55, Math.round(vw * 0.08));
+          var shootStopX = Math.max(robotSize * 0.85, Math.round(vw * (vw < 600 ? 0.24 : 0.28)));
+          var walkSpeed = Math.max(190, Math.min(340, vw * 0.26));
+          var exitSpeed = Math.max(320, vw * 0.52);
+
+          var flightTime = 0.50;
+          var bot = {
+            x: startX,
+            y: startY,
+            vx: (landX - startX) / flightTime,
+            vy: (groundY - startY - 0.5 * GRAVITY * flightTime * flightTime) / flightTime,
+            sx: 1,
+            sy: 1,
+            tilt: 0,
+            recoilX: 0,
+            state: "jump-in",
+            stateTime: 0,
+            bounces: 0,
+            row: WALK_ROW,
+            frameIdx: 0,
+            frameAccum: 0
+          };
+          if (bot.vy > -300) {
+            bot.vy = -380;
           }
 
-          robot.style.transform = "translate3d(" + Math.round(rx) + "px, " + Math.round(ry) + "px, 0)";
+          var bubbles = [];
+          var particles = [];
+          var shootAccum = 0;
+          var fading = false;
+          var lastNow = null;
 
-          for (var i = bubbles.length - 1; i >= 0; i -= 1) {
-            var b = bubbles[i];
-            if (b.popped) continue;
-            var age = now - b.born;
-            var curX = Math.max(4, Math.min(vw - b.size - 4, b.x + Math.sin(age * b.freq + b.phase) * b.amp));
-            var curY = b.y - age * b.vy;
-            b.curX = curX;
-            b.curY = curY;
-            if (curY < -b.size - 10) {
-              b.el.remove();
-              bubbles.splice(i, 1);
-              continue;
-            }
-            b.el.style.transform = "translate3d(" + Math.round(curX) + "px, " + Math.round(curY) + "px, 0)";
+          function bumpCounter() {
+            counter.textContent = "Burbujas: " + poppedCount;
+            counter.classList.remove("ee-bump");
+            void counter.offsetWidth;
+            counter.classList.add("ee-bump");
+            window.setTimeout(function () {
+              counter.classList.remove("ee-bump");
+            }, 140);
           }
 
-          if (elapsed >= T_EXIT && !fading) {
-            fading = true;
-            stage.classList.add("ee-fade-out");
+          function spawnBubble() {
+            var r = Math.round(23 + Math.random() * 10);
+            var hit = document.createElement("button");
+            hit.type = "button";
+            hit.className = "ee-bubble-hit";
+            hit.tabIndex = -1;
+            hit.setAttribute("aria-hidden", "true");
+            hit.style.width = (r * 2 + 10) + "px";
+            hit.style.height = (r * 2 + 10) + "px";
+            world.stage.appendChild(hit);
+
+            var b = {
+              x: bot.x + robotSize * 0.42,
+              y: bot.y - robotSize * 0.54,
+              vx: (vw < 600 ? 110 : 175) + Math.random() * (vw < 600 ? 90 : 155),
+              vy: -(55 + Math.random() * 75),
+              targetVy: -(85 + Math.random() * 55),
+              r: r,
+              age: 0,
+              phase: Math.random() * Math.PI * 2,
+              wobbleFreq: 3.2 + Math.random() * 1.8,
+              wobbleAmp: 24 + Math.random() * 26,
+              hit: hit,
+              popped: false
+            };
+
+            hit.addEventListener("pointerdown", function (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (b.popped) return;
+              b.popped = true;
+              hit.remove();
+              poppedCount += 1;
+              bumpCounter();
+              spawnBubblePopParticles(particles, b.x, b.y, b.r);
+            });
+
+            bubbles.push(b);
+            bot.recoilX = -7;
+            bot.sx = 0.92;
+            bot.sy = 1.07;
+          }
+
+          function cleanupAll() {
+            for (var i = 0; i < bubbles.length; i += 1) {
+              if (bubbles[i].hit && bubbles[i].hit.parentNode) {
+                bubbles[i].hit.remove();
+              }
+            }
+            world.destroy();
+          }
+
+          function step(now) {
+            if (lastNow === null) lastNow = now;
+            var dt = Math.min((now - lastNow) / 1000, 0.05);
+            lastNow = now;
+
+            vw = world.size.vw;
+            vh = world.size.vh;
+            groundY = vh - 22;
+            bot.stateTime += dt;
+
+            bot.sx += (1 - bot.sx) * Math.min(1, dt * 14);
+            bot.sy += (1 - bot.sy) * Math.min(1, dt * 14);
+            bot.recoilX += (0 - bot.recoilX) * Math.min(1, dt * 16);
+
+            if (bot.state === "jump-in") {
+              bot.row = WALK_ROW;
+              bot.vy += GRAVITY * dt;
+              bot.x += bot.vx * dt;
+              bot.y += bot.vy * dt;
+              bot.tilt = Math.max(-0.22, Math.min(0.22, bot.vy / 2000));
+              bot.frameAccum += dt;
+              if (bot.frameAccum >= 0.11) {
+                bot.frameAccum = 0;
+                bot.frameIdx = (bot.frameIdx + 1) % ROW_FRAMES;
+              }
+              if (bot.y >= groundY) {
+                bot.y = groundY;
+                if (bot.bounces === 0 && Math.abs(bot.vy) > 180) {
+                  bot.vy = -Math.abs(bot.vy) * 0.28;
+                  bot.vx *= 0.35;
+                  bot.bounces += 1;
+                  bot.sx = 1.15;
+                  bot.sy = 0.85;
+                  spawnDust(particles, bot.x, groundY, 5, 0);
+                } else {
+                  bot.vy = 0;
+                  bot.vx = walkSpeed;
+                  bot.state = "walk-in";
+                  bot.stateTime = 0;
+                  bot.sx = 1.08;
+                  bot.sy = 0.92;
+                  spawnDust(particles, bot.x - robotSize * 0.2, groundY, 4, -1);
+                }
+              }
+            } else if (bot.state === "walk-in") {
+              bot.row = WALK_ROW;
+              bot.x += walkSpeed * dt;
+              bot.y = groundY;
+              bot.tilt = Math.sin(bot.stateTime * 11) * 0.055;
+              bot.frameAccum += dt;
+              if (bot.frameAccum >= 0.105) {
+                bot.frameAccum = 0;
+                bot.frameIdx = (bot.frameIdx + 1) % ROW_FRAMES;
+              }
+              if (bot.x >= shootStopX || bot.stateTime > 1.25) {
+                bot.state = "shoot";
+                bot.stateTime = 0;
+                bot.row = SHOOT_ROW;
+                bot.frameIdx = 0;
+                bot.frameAccum = 0;
+                bot.tilt = 0;
+                shootAccum = 0.28; // dispara enseguida al detenerse
+              }
+            } else if (bot.state === "shoot") {
+              bot.row = SHOOT_ROW;
+              bot.y = groundY;
+              bot.tilt = Math.sin(bot.stateTime * 7) * 0.025;
+              bot.frameAccum += dt;
+              if (bot.frameAccum >= 0.105) {
+                bot.frameAccum = 0;
+                bot.frameIdx = (bot.frameIdx + 1) % ROW_FRAMES;
+              }
+              shootAccum += dt;
+              if (shootAccum >= 0.28 && bot.stateTime < 2.95) {
+                shootAccum = 0;
+                spawnBubble();
+              }
+              if (bot.stateTime >= 3.15) {
+                bot.state = "walk-out";
+                bot.stateTime = 0;
+                bot.row = WALK_ROW;
+                bot.frameIdx = 0;
+                bot.frameAccum = 0;
+              }
+            } else if (bot.state === "walk-out") {
+              bot.row = WALK_ROW;
+              bot.x += exitSpeed * dt;
+              bot.y = groundY;
+              bot.tilt = Math.sin(bot.stateTime * 13) * 0.065;
+              bot.frameAccum += dt;
+              if (bot.frameAccum >= 0.095) {
+                bot.frameAccum = 0;
+                bot.frameIdx = (bot.frameIdx + 1) % ROW_FRAMES;
+              }
+              if (bot.x > vw + robotSize * 0.85 && !fading) {
+                fading = true;
+                world.stage.classList.add("ee-fade-out");
+                window.setTimeout(cleanupAll, 260);
+                return;
+              }
+            }
+
+            canvas.dataset.eeState = bot.state;
+            canvas.dataset.eeRow = String(bot.row);
+            canvas.dataset.eeFrame = String(bot.frameIdx + 1);
+
+            ctx.clearRect(0, 0, vw, vh);
+
+            // Sombra bajo el robot + partículas de polvo/burbuja
+            var heightAbove = Math.max(0, groundY - bot.y);
+            drawGroundShadow(ctx, bot.x + bot.recoilX, groundY, heightAbove, robotSize * 0.34, 7);
+            updateAndDrawParticles(ctx, particles, dt);
+
+            // Dibujar robot recortando celda exacta del sprite sheet
+            var walkBob = (bot.state === "walk-in" || bot.state === "walk-out")
+              ? -Math.abs(Math.sin(bot.stateTime * 11)) * 5
+              : (bot.state === "shoot" ? Math.sin(bot.stateTime * 9) * 1.5 : 0);
+
+            ctx.save();
+            ctx.translate(bot.x + bot.recoilX, bot.y + walkBob);
+            ctx.rotate(bot.tilt);
+            ctx.scale(bot.sx, bot.sy);
+            ctx.drawImage(
+              sheet,
+              bot.frameIdx * CELL,
+              bot.row * CELL,
+              CELL,
+              CELL,
+              -robotSize / 2,
+              -robotSize,
+              robotSize,
+              robotSize
+            );
+            ctx.restore();
+
+            // Física y dibujo de burbujas con oscilación y rebote en bordes
+            for (var i = bubbles.length - 1; i >= 0; i -= 1) {
+              var b = bubbles[i];
+              if (b.popped) {
+                bubbles.splice(i, 1);
+                continue;
+              }
+              b.age += dt;
+              b.vx *= Math.exp(-1.1 * dt);
+              b.vy += (b.targetVy - b.vy) * Math.min(1, dt * 2.2);
+
+              var swayVx = Math.cos(b.age * b.wobbleFreq + b.phase) * b.wobbleAmp;
+              b.x += (b.vx + swayVx) * dt;
+              b.y += b.vy * dt;
+
+              // Rebote suave en bordes izquierdo y derecho
+              if (b.x - b.r < 6) {
+                b.x = 6 + b.r;
+                b.vx = Math.abs(b.vx) * 0.75 + 24;
+              } else if (b.x + b.r > vw - 6) {
+                b.x = vw - 6 - b.r;
+                b.vx = -Math.abs(b.vx) * 0.75 - 24;
+              }
+
+              if (b.y + b.r < -12) {
+                b.hit.remove();
+                bubbles.splice(i, 1);
+                continue;
+              }
+
+              var hitHalf = b.r + 5;
+              b.hit.style.transform =
+                "translate3d(" + Math.round(b.x - hitHalf) + "px, " + Math.round(b.y - hitHalf) + "px, 0)";
+
+              var squash = 1 + Math.sin(b.age * 5.5 + b.phase) * 0.055;
+              ctx.save();
+              ctx.translate(b.x, b.y);
+              ctx.scale(squash, 2 - squash);
+              ctx.drawImage(bubbleImg, -b.r, -b.r, b.r * 2, b.r * 2);
+              ctx.restore();
+            }
+
+            requestAnimationFrame(step);
           }
 
           requestAnimationFrame(step);
-        }
-
-        requestAnimationFrame(step);
+        });
       }
 
       function bindTripleTap(imgSelector, preloadUrls, runner) {
@@ -1314,7 +1791,7 @@
           if (activeEgg) return;
           if (!preloaded) {
             preloaded = true;
-            preload(preloadUrls);
+            preloadAll(preloadUrls);
           }
 
           var now = Date.now();
@@ -1367,12 +1844,12 @@
 
       bindTripleTap(
         "#proyecto-prometeo .photo-frame img",
-        [SPRITES.prometeoRun, SPRITES.prometeoDead],
+        PROMETEO_FRAMES.concat([SPRITES.prometeoDead]),
         runPrometeoEgg
       );
       bindTripleTap(
         "#proyecto-bubbletron .photo-frame img",
-        [SPRITES.bubbleRobot, SPRITES.bubblePop],
+        [SPRITES.bubbleSheet, SPRITES.bubblePop],
         runBubbletronEgg
       );
     })();
